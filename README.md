@@ -1,0 +1,48 @@
+# E-Commerce Platform
+
+Secure modular-monolith e-commerce application for Bangladesh, built with Next.js App Router, TypeScript, MongoDB, and Mongoose.
+
+## Requirements
+
+- Node.js 20.9 or later
+- npm
+- MongoDB instance for readiness checks and database-backed features
+
+## Local setup
+
+1. Install dependencies:
+
+   ```powershell
+   npm install
+   ```
+
+2. Copy `.env.example` to `.env.local`. The example targets a local development database. Use separate Atlas projects and least-privilege application users for development, test, and production. Set `APP_ENVIRONMENT` and its matching `MONGODB_DATABASE` (`ecommerce_development`, `ecommerce_test`, or `ecommerce_production`), and configure each environment's `MONGODB_URI` in its secret store; never share credentials across environments. Remote MongoDB connections must use TLS.
+
+3. Start the development server:
+
+   ```powershell
+   npm run dev
+   ```
+
+4. Open `http://localhost:3000`.
+
+The liveness endpoint is `GET /api/health/live`. The readiness endpoint is `GET /api/health/ready` and requires a reachable MongoDB instance.
+
+The storefront uses a per-request nonce-based Content Security Policy. This requires dynamic HTML rendering; public pages should only become cacheable through explicit, reviewed cache policies. Responses are `private, no-store` by default.
+
+Production traffic must be HTTPS-only. The app redirects HTTP requests to the configured HTTPS `APP_ORIGIN`; the trusted deployment edge must overwrite `X-Forwarded-Proto` and prevent direct public access to the origin. Set `APP_ORIGIN` to the verified HTTPS origin. Set `HSTS_ENABLED=true` for the production build only after confirming HTTPS and all subdomains support it; HSTS is rejected for a non-HTTPS origin.
+
+The GitHub Actions workflow runs formatting, lint, type-checking, tests, build, and Gitleaks secret scanning. Organization-owned repositories may need a Gitleaks license secret as described by the action documentation.
+
+## Quality checks
+
+```powershell
+npm run format:check
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```
+
+Never put production credentials in `.env.example` or commit them to source control. See [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md) for the phased architecture, security, database, and release plan.
+# AMANAH
