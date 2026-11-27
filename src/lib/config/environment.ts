@@ -43,10 +43,22 @@ const mongoUriSchema = z
     return isLocalHost || tlsEnabled;
   }, "MONGODB_URI must use TLS for remote hosts");
 
+const smtpFields = {
+  SMTP_HOST: z.string().min(1).optional(),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+  SMTP_USER: z.string().min(1).optional(),
+  SMTP_PASSWORD: z.string().min(1).optional(),
+  SMTP_FROM: z.string().email().optional(),
+};
+
 const environmentSchema = z
   .object({
     APP_ENVIRONMENT: mongoEnvironmentSchema,
     APP_ORIGIN: appOriginSchema,
+    BETTER_AUTH_SECRET: z
+      .string()
+      .min(32, "BETTER_AUTH_SECRET must be at least 32 characters"),
+    ...smtpFields,
     MONGODB_DATABASE: z.string().min(1),
     MONGODB_URI: mongoUriSchema,
     HSTS_ENABLED: z.enum(["true", "false"]).default("false"),
@@ -82,6 +94,38 @@ const environmentSchema = z
         code: "custom",
         path: ["HSTS_ENABLED"],
         message: "HSTS_ENABLED is only valid in production",
+      });
+    }
+
+    const smtpVariables = Object.keys(
+      smtpFields,
+    ) as (keyof typeof smtpFields)[];
+    const configuredSmtpVariables = smtpVariables.filter(
+      (variable) => environment[variable] !== undefined,
+    );
+    if (
+      configuredSmtpVariables.length > 0 &&
+      configuredSmtpVariables.length !== smtpVariables.length
+    ) {
+      for (const variable of smtpVariables) {
+        if (environment[variable] === undefined) {
+          context.addIssue({
+            code: "custom",
+            path: [variable],
+            message: "All SMTP variables must be configured together",
+          });
+        }
+      }
+    }
+
+    if (
+      environment.APP_ENVIRONMENT === "production" &&
+      configuredSmtpVariables.length !== smtpVariables.length
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["SMTP_HOST"],
+        message: "SMTP configuration is required in production",
       });
     }
   });

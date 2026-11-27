@@ -28,6 +28,8 @@ Secure modular-monolith e-commerce application for Bangladesh, built with Next.j
 
 The liveness endpoint is `GET /api/health/live`. The readiness endpoint is `GET /api/health/ready` and requires a reachable MongoDB instance.
 
+Authentication is mounted at `/api/auth/[...all]` through Better Auth and uses MongoDB-backed sessions and rate limits. Password reset email requires SMTP configuration (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, and `SMTP_FROM`); production startup validates that all are set. Staff authorization is defined by explicit permissions and roles in `src/lib/auth/permissions.ts`; protected server code must call `authorize(...)` and independently validate resources and inputs. Passwords use Argon2id, privileged-role access requires verified TOTP MFA, and sessions use secure HttpOnly cookies with a 30-minute idle timeout and an eight-hour absolute limit. Role changes are available to fresh, MFA-protected super-admin sessions through `POST /api/admin/users/role` and revoke the target's active sessions.
+
 The storefront uses a per-request nonce-based Content Security Policy. This requires dynamic HTML rendering; public pages should only become cacheable through explicit, reviewed cache policies. Responses are `private, no-store` by default.
 
 Production traffic must be HTTPS-only. The app redirects HTTP requests to the configured HTTPS `APP_ORIGIN`; the trusted deployment edge must overwrite `X-Forwarded-Proto` and prevent direct public access to the origin. Set `APP_ORIGIN` to the verified HTTPS origin. Set `HSTS_ENABLED=true` for the production build only after confirming HTTPS and all subdomains support it; HSTS is rejected for a non-HTTPS origin.
@@ -45,4 +47,5 @@ npm run build
 ```
 
 Never put production credentials in `.env.example` or commit them to source control. See [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md) for the phased architecture, security, database, and release plan.
+
 # AMANAH

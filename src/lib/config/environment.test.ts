@@ -7,6 +7,7 @@ import {
 const validEnvironment = {
   APP_ENVIRONMENT: "development",
   APP_ORIGIN: "http://localhost:3000",
+  BETTER_AUTH_SECRET: "test-secret-that-is-at-least-32-characters-long",
   MONGODB_DATABASE: "ecommerce_development",
   MONGODB_URI: "mongodb://127.0.0.1:27017/ecommerce_development",
 };
@@ -90,6 +91,25 @@ describe("parseServerEnvironment", () => {
     ).toThrow("APP_ORIGIN");
   });
 
+  it("requires SMTP settings to be complete and present in production", () => {
+    expect(() =>
+      parseServerEnvironment({
+        ...validEnvironment,
+        SMTP_HOST: "smtp.example.com",
+      }),
+    ).toThrow("SMTP_PORT");
+
+    expect(() =>
+      parseServerEnvironment({
+        ...validEnvironment,
+        APP_ENVIRONMENT: "production",
+        APP_ORIGIN: "https://shop.example",
+        MONGODB_DATABASE: "ecommerce_production",
+        MONGODB_URI: "mongodb+srv://cluster.example/ecommerce_production",
+      }),
+    ).toThrow("SMTP_HOST");
+  });
+
   it("rejects an application environment that differs from NODE_ENV", () => {
     expect(() =>
       parseServerEnvironment({
@@ -106,6 +126,7 @@ describe("parseServerEnvironment", () => {
       parseServerEnvironment({
         APP_ENVIRONMENT: "development",
         APP_ORIGIN: "http://localhost:3000",
+        BETTER_AUTH_SECRET: "test-secret-that-is-at-least-32-characters-long",
         MONGODB_DATABASE: "ecommerce_development",
         OTHER_SECRET: "must-not-be-logged",
       });

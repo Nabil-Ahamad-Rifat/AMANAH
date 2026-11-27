@@ -9,13 +9,19 @@
     "lint": "eslint",
     "format": "prettier --write src *.ts *.mjs *.mts *.json .github README.md docs",
     "format:check": "prettier --check src *.ts *.mjs *.mts *.json .github README.md docs",
+    "auth:bootstrap-super-admin": "node scripts/bootstrap-super-admin.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@better-auth/mongo-adapter": "^1.7.28",
+    "@node-rs/argon2": "^2.2.2",
+    "better-auth": "^1.7.28",
+    "mongodb": "^7.9.1",
     "mongoose": "^9.12.3",
     "next": "16.4.6",
+    "nodemailer": "^10.6.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "server-only": "^0.0.1",
@@ -24,6 +30,7 @@
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^26.6.6",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
