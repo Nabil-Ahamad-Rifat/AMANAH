@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { isAuthorizedForPermission } from "./access-policy";
 import {
-  permissions,
-  roles,
-  type Permission,
-  type Role,
-} from "./permissions";
+  absoluteSessionLimitMs,
+  freshSessionLimitMs,
+  getSessionAgeMs,
+  isAuthorizedForPermission,
+  isSessionWithinLimits,
+} from "./access-policy";
+import { permissions, roles, type Permission, type Role } from "./permissions";
 
 const now = Date.parse("2026-01-01T12:00:00.000Z");
 const expectedPermissions: Record<Role, readonly Permission[]> = {
@@ -41,6 +42,25 @@ const expectedPermissions: Record<Role, readonly Permission[]> = {
 };
 
 describe("server authorization policy", () => {
+  it("accepts exact session boundaries and rejects future timestamps", () => {
+    const sessionCreatedAt = new Date(now - absoluteSessionLimitMs);
+    expect(getSessionAgeMs(sessionCreatedAt, now)).toBe(absoluteSessionLimitMs);
+    expect(
+      isSessionWithinLimits({
+        sessionCreatedAt,
+        now,
+      }),
+    ).toBe(true);
+    expect(
+      isSessionWithinLimits({
+        sessionCreatedAt: new Date(now - freshSessionLimitMs),
+        now,
+        requireFreshSession: true,
+      }),
+    ).toBe(true);
+    expect(getSessionAgeMs(new Date(now + 1), now)).toBeNull();
+  });
+
   it("checks each permission independently across all staff roles", () => {
     for (const role of roles) {
       const expected = new Set(expectedPermissions[role]);

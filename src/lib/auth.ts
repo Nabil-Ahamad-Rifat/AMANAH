@@ -9,6 +9,11 @@ import { createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 import { twoFactor } from "better-auth/plugins";
 import nodemailer from "nodemailer";
+import {
+  loginFailureLockoutMs,
+  loginFailureWindowMs,
+  loginFailureMaxAttempts,
+} from "@/lib/auth/login-abuse-policy";
 import { getServerEnvironment } from "@/lib/server/environment";
 import { logSecurityEvent } from "@/lib/server/security-audit";
 
@@ -48,13 +53,15 @@ async function isLoginAccountLocked(email: string): Promise<boolean> {
     { _id: getLoginFailureKey(email) },
     { projection: { lockedUntil: 1 } },
   );
-  return account?.lockedUntil instanceof Date && account.lockedUntil > new Date();
+  return (
+    account?.lockedUntil instanceof Date && account.lockedUntil > new Date()
+  );
 }
 
 async function recordLoginFailure(email: string): Promise<void> {
   await ensureLoginFailuresTtlIndex();
   const now = new Date();
-  const windowMs = 15 * 60 * 1000;
+  const windowMs = loginFailureWindowMs;
   const nextCount = {
     $add: [
       {
@@ -62,7 +69,9 @@ async function recordLoginFailure(email: string): Promise<void> {
           {
             $or: [
               { $eq: [{ $type: "$windowStartedAt" }, "missing"] },
-              { $lte: ["$windowStartedAt", new Date(now.getTime() - windowMs)] },
+              {
+                $lte: ["$windowStartedAt", new Date(now.getTime() - windowMs)],
+              },
             ],
           },
           0,
@@ -97,8 +106,8 @@ async function recordLoginFailure(email: string): Promise<void> {
           failedAttempts: nextCount,
           lockedUntil: {
             $cond: [
-              { $gte: [nextCount, 5] },
-              new Date(now.getTime() + windowMs),
+              { $gte: [nextCount, loginFailureMaxAttempts] },
+              new Date(now.getTime() + loginFailureLockoutMs),
               null,
             ],
           },
@@ -283,7 +292,7 @@ export const auth = betterAuth({
       });
     },
     hooks: {
-      before: createAuthMiddleware(async (context) => {
+      before: createAuthMiddleware({}, async (context) => {
         if (
           context.path === "/sign-in/email" &&
           typeof context.body?.email === "string" &&
@@ -294,7 +303,7 @@ export const auth = betterAuth({
           });
         }
       }),
-      after: createAuthMiddleware(async (context) => {
+      after: createAuthMiddleware({}, async (context) => {
         if (
           context.path !== "/sign-in/email" ||
           typeof context.body?.email !== "string"
@@ -304,7 +313,7 @@ export const auth = betterAuth({
 
         if (context.context.returned instanceof APIError) {
           await recordLoginFailure(context.body.email);
-          logSecurityEvent("login_failed");
+          logSecurityEvent("login_failed", {});
         } else {
           await clearLoginFailures(context.body.email);
         }

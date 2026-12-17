@@ -1,8 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { createContentSecurityPolicy } from "@/lib/security/content-security-policy";
+import { evaluateMutationRequestPolicy } from "@/lib/security/request-policy";
 
 export function proxy(request: NextRequest) {
+  if (
+    !["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"].includes(
+      request.method,
+    )
+  ) {
+    return NextResponse.json(
+      { error: "Method not allowed" },
+      { status: 405, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
   if (process.env.NODE_ENV === "production") {
     const appOrigin = process.env.APP_ORIGIN;
     const validHttpsOrigin =
@@ -41,6 +53,35 @@ export function proxy(request: NextRequest) {
     request.nextUrl.pathname === "/favicon.ico"
   ) {
     return NextResponse.next();
+  }
+
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method)) {
+    const contentLengthHeader = request.headers.get("content-length");
+    const contentLength =
+      contentLengthHeader !== null && /^\d+$/.test(contentLengthHeader)
+        ? Number(contentLengthHeader)
+        : null;
+    const policy = evaluateMutationRequestPolicy({
+      method: request.method,
+      origin: request.headers.get("origin"),
+      appOrigin: process.env.APP_ORIGIN,
+      contentType: request.headers.get("content-type"),
+      contentLength,
+    });
+    if (!policy.allowed) {
+      const status =
+        policy.reason === "content_type"
+          ? 415
+          : policy.reason === "body_size"
+            ? 413
+            : policy.reason === "origin"
+              ? 403
+              : 405;
+      return NextResponse.json(
+        { error: "Invalid mutation request" },
+        { status, headers: { "Cache-Control": "no-store" } },
+      );
+    }
   }
 
   const nonce = Buffer.from(randomUUID()).toString("base64");

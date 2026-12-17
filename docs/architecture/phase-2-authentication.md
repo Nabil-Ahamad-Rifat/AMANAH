@@ -37,4 +37,6 @@ Password reset tokens are single-use, expire after 15 minutes, and successful re
 - The auth route is compiled as a dynamic Next.js route.
 - Strict TypeScript checking passes.
 - Unit tests cover every role-permission mapping and environment mail configuration.
+- Unit tests cover exact session boundaries, login lockout windows, and role-change policy constraints.
+- Route tests cover authorization, strict role-change input, constraint responses, and audit events.
 - Production build succeeds with a complete production-shaped environment.

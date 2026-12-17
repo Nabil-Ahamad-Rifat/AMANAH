@@ -5,6 +5,7 @@ import { authDatabase } from "@/lib/auth";
 import { authMongoClient } from "@/lib/auth";
 import { getServerEnvironment } from "@/lib/server/environment";
 import type { Role } from "@/lib/auth/permissions";
+import { evaluateRoleChangePolicy } from "@/lib/auth/role-change-policy";
 
 export type RoleChangeResult =
   | { changed: true; updated: boolean }
@@ -44,21 +45,18 @@ export async function changeUserRole(
       return { changed: false, reason: "not_found" };
     }
 
-    if (
-      (role === "admin" || role === "super_admin") &&
-      target.twoFactorEnabled !== true
-    ) {
-      return { changed: false, reason: "mfa_required" };
-    }
-
-    if (target.role === "super_admin" && role !== "super_admin") {
-      const superAdminCount = await users.countDocuments(
-        { role: "super_admin" },
-        { session },
-      );
-      if (superAdminCount <= 1) {
-        return { changed: false, reason: "last_super_admin" };
-      }
+    const superAdminCount =
+      target.role === "super_admin" && role !== "super_admin"
+        ? await users.countDocuments({ role: "super_admin" }, { session })
+        : 0;
+    const policy = evaluateRoleChangePolicy({
+      currentRole: target.role,
+      targetRole: role,
+      targetMfaEnabled: target.twoFactorEnabled === true,
+      superAdminCount,
+    });
+    if (!policy.allowed) {
+      return { changed: false, reason: policy.reason };
     }
 
     if (target.role === role) {

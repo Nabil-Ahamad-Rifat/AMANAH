@@ -544,6 +544,15 @@ Use the order's terminal closure timestamp as the retention start; when an order
 - Schema migrations are tested against both empty and populated test databases.
 - The one-year normal-order and five-year returned/rejected-order contact-data retention jobs are tested; applicable financial-record retention is separately reviewed before production launch.
 
+### Phase 3 verification record
+
+- Server-only validation utilities reject unsafe object keys, prototype keys, duplicate URL parameters, overlong URLs and invalid pagination.
+- Mutation requests are limited to allowlisted methods, same-origin requests, allowlisted content types and bounded bodies.
+- ObjectIds, normalized text, safe finite integers and Bangladesh phone formats have focused server-validation tests.
+- Contact retention has tested one-year ordinary and five-year returned/rejected calculations.
+- The collection map, initial query/index candidates and contact-data retention schedule are documented.
+- Code-complete: runtime database credentials, production replica-set/query-plan verification, schema migrations and an operational due-record retention worker remain provisioning/feature work for later implementation and verification.
+
 ---
 
 ## Phase 4: Product, Category and Image Management
