@@ -63,4 +63,6 @@ Representative candidates include:
 
 - Server-only validation helpers cover unsafe object keys, strict pagination, ObjectIds, normalized Bangladesh phones, safe integers, minor-unit money, UTC timestamps, and bounded URL parameters.
 - Calendar-based order contact retention is implemented in UTC for ordinary and return/rejection closure classes.
-- Phase 3 unit tests pass in the full Vitest suite.
+- A server-only MongoDB database client and domain-specific catalog repositories use fixed query operators, explicit public projections, allowlisted writes, bounded reads, and deterministic cursors.
+- Product/category/variant indexes and DTO isolation tests are in place.
+- Request JSON and multipart bodies are streamed through a bounded reader before parsing.

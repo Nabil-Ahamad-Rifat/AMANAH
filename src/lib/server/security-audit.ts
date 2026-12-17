@@ -10,7 +10,19 @@ export type SecurityEvent =
   | "password_reset_completed"
   | "password_reset_requested"
   | "role_changed"
-  | "session_revoked";
+  | "session_revoked"
+  | "product_created"
+  | "product_updated"
+  | "product_archived"
+  | "product_image_added"
+  | "product_image_removed"
+  | "product_image_orphaned"
+  | "variant_created"
+  | "variant_updated"
+  | "variant_archived"
+  | "category_created"
+  | "category_updated"
+  | "category_archived";
 
 export function logSecurityEvent(
   event: SecurityEvent,

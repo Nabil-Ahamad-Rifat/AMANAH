@@ -110,6 +110,30 @@ describe("parseServerEnvironment", () => {
     ).toThrow("SMTP_HOST");
   });
 
+  it("requires Cloudinary credentials as a complete production configuration", () => {
+    expect(() =>
+      parseServerEnvironment({
+        ...validEnvironment,
+        CLOUDINARY_CLOUD_NAME: "amanah",
+      }),
+    ).toThrow("CLOUDINARY_API_KEY");
+
+    expect(() =>
+      parseServerEnvironment({
+        ...validEnvironment,
+        APP_ENVIRONMENT: "production",
+        APP_ORIGIN: "https://shop.example",
+        MONGODB_DATABASE: "ecommerce_production",
+        MONGODB_URI: "mongodb+srv://cluster.example/ecommerce_production",
+        SMTP_HOST: "smtp.example.com",
+        SMTP_PORT: "465",
+        SMTP_USER: "user",
+        SMTP_PASSWORD: "password",
+        SMTP_FROM: "noreply@example.com",
+      }),
+    ).toThrow("CLOUDINARY_CLOUD_NAME");
+  });
+
   it("rejects an application environment that differs from NODE_ENV", () => {
     expect(() =>
       parseServerEnvironment({

@@ -1,5 +1,5 @@
 import { connection } from "next/server";
-import { connectToMongo } from "@/lib/server/db/mongoose";
+import { getAppDatabase } from "@/lib/server/db/database";
 import { createRequestId, logError } from "@/lib/server/logger";
 
 export async function GET() {
@@ -8,7 +8,7 @@ export async function GET() {
   const requestId = createRequestId();
 
   try {
-    await connectToMongo();
+    await (await getAppDatabase()).command({ ping: 1 });
 
     return Response.json(
       { status: "ready", dependencies: { mongodb: "ready" }, requestId },

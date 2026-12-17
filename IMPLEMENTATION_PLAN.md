@@ -658,6 +658,9 @@ Future version:
 
 ## Phase 5: Inventory Consistency
 
+See the [Phase 5 implementation plan](./docs/architecture/phase-5-inventory-consistency.md)
+for readiness gates, data invariants, delivery sequence, and acceptance criteria.
+
 ### Step 1: Define inventory states
 
 Use one authoritative balance document per variant/SKU and stock location:

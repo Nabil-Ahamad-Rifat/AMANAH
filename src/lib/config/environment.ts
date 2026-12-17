@@ -51,6 +51,15 @@ const smtpFields = {
   SMTP_FROM: z.string().email().optional(),
 };
 
+const cloudinaryFields = {
+  CLOUDINARY_CLOUD_NAME: z
+    .string()
+    .regex(/^[a-z0-9-]{1,64}$/u)
+    .optional(),
+  CLOUDINARY_API_KEY: z.string().min(1).optional(),
+  CLOUDINARY_API_SECRET: z.string().min(1).optional(),
+};
+
 const environmentSchema = z
   .object({
     APP_ENVIRONMENT: mongoEnvironmentSchema,
@@ -59,6 +68,7 @@ const environmentSchema = z
       .string()
       .min(32, "BETTER_AUTH_SECRET must be at least 32 characters"),
     ...smtpFields,
+    ...cloudinaryFields,
     MONGODB_DATABASE: z.string().min(1),
     MONGODB_URI: mongoUriSchema,
     HSTS_ENABLED: z.enum(["true", "false"]).default("false"),
@@ -126,6 +136,38 @@ const environmentSchema = z
         code: "custom",
         path: ["SMTP_HOST"],
         message: "SMTP configuration is required in production",
+      });
+    }
+
+    const cloudinaryVariables = Object.keys(
+      cloudinaryFields,
+    ) as (keyof typeof cloudinaryFields)[];
+    const configuredCloudinaryVariables = cloudinaryVariables.filter(
+      (variable) => environment[variable] !== undefined,
+    );
+    if (
+      configuredCloudinaryVariables.length > 0 &&
+      configuredCloudinaryVariables.length !== cloudinaryVariables.length
+    ) {
+      for (const variable of cloudinaryVariables) {
+        if (environment[variable] === undefined) {
+          context.addIssue({
+            code: "custom",
+            path: [variable],
+            message: "All Cloudinary variables must be configured together",
+          });
+        }
+      }
+    }
+
+    if (
+      environment.APP_ENVIRONMENT === "production" &&
+      configuredCloudinaryVariables.length !== cloudinaryVariables.length
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["CLOUDINARY_CLOUD_NAME"],
+        message: "Cloudinary configuration is required in production",
       });
     }
   });
