@@ -22,7 +22,17 @@ export type SecurityEvent =
   | "variant_archived"
   | "category_created"
   | "category_updated"
-  | "category_archived";
+  | "category_archived"
+  | "inventory_location_created"
+  | "inventory_location_updated"
+  | "inventory_opening_balance"
+  | "inventory_received"
+  | "inventory_adjusted"
+  | "inventory_quarantined"
+  | "inventory_disposed"
+  | "inventory_returned"
+  | "inventory_transferred"
+  | "inventory_expiry_run";
 
 export function logSecurityEvent(
   event: SecurityEvent,

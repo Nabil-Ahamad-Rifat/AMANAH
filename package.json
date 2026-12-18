@@ -10,6 +10,7 @@
     "format": "prettier --write src *.ts *.mjs *.mts *.json .github README.md docs",
     "format:check": "prettier --check src *.ts *.mjs *.mts *.json .github README.md docs",
     "auth:bootstrap-super-admin": "node scripts/bootstrap-super-admin.mjs",
+    "inventory:bootstrap-default-location": "node --env-file=.env.local scripts/bootstrap-inventory-location.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"

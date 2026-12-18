@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CatalogCursorError } from "@/lib/catalog/cursor";
 import { CatalogError } from "@/lib/catalog/repository";
+import { InventoryError } from "@/lib/inventory/repository";
 import { MAX_MUTATION_BODY_BYTES } from "@/lib/security/request-policy";
 
 export function jsonResponse(body: unknown, status = 200): Response {
@@ -100,6 +101,24 @@ export function catalogErrorResponse(error: unknown): Response | null {
     return jsonResponse({ error: "invalid_request" }, 400);
   }
   return null;
+}
+
+export function inventoryErrorResponse(error: unknown): Response | null {
+  if (!(error instanceof InventoryError)) return null;
+  const status =
+    error.code === "not_found"
+      ? 404
+      : error.code === "idempotency_conflict" ||
+          error.code === "duplicate_location"
+        ? 409
+        : error.code === "location_unavailable" ||
+            error.code === "insufficient_stock" ||
+            error.code === "inventory_conflict" ||
+            error.code === "reservation_conflict" ||
+            error.code === "opening_balance_exists"
+          ? 409
+          : 400;
+  return jsonResponse({ error: error.code }, status);
 }
 
 export function getQueryInput(request: Request): URLSearchParams {

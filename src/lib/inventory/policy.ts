@@ -6,11 +6,7 @@ export type InventoryBalanceState = {
 
 export type InventoryBalanceDelta = InventoryBalanceState;
 
-export type ReservationState =
-  | "pending"
-  | "committed"
-  | "released"
-  | "expired";
+export type ReservationState = "pending" | "committed" | "released" | "expired";
 
 export class InventoryInvariantError extends Error {
   constructor(message = "Inventory balance invariant failed") {

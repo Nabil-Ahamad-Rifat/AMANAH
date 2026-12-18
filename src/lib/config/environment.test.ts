@@ -134,6 +134,40 @@ describe("parseServerEnvironment", () => {
     ).toThrow("CLOUDINARY_CLOUD_NAME");
   });
 
+  it("requires a strong inventory expiry secret in production", () => {
+    const productionEnvironment = {
+      ...validEnvironment,
+      APP_ENVIRONMENT: "production",
+      APP_ORIGIN: "https://shop.example",
+      BETTER_AUTH_SECRET: "production-secret-that-is-at-least-32-characters",
+      MONGODB_DATABASE: "ecommerce_production",
+      MONGODB_URI: "mongodb+srv://cluster.example/ecommerce_production",
+      SMTP_HOST: "smtp.example.com",
+      SMTP_PORT: "465",
+      SMTP_USER: "user",
+      SMTP_PASSWORD: "password",
+      SMTP_FROM: "noreply@example.com",
+      CLOUDINARY_CLOUD_NAME: "amanah",
+      CLOUDINARY_API_KEY: "key",
+      CLOUDINARY_API_SECRET: "secret",
+    };
+    expect(() => parseServerEnvironment(productionEnvironment)).toThrow(
+      "INVENTORY_CRON_SECRET",
+    );
+    expect(() =>
+      parseServerEnvironment({
+        ...productionEnvironment,
+        INVENTORY_CRON_SECRET: "cron-secret-that-is-at-least-32-characters",
+      }),
+    ).not.toThrow();
+    expect(() =>
+      parseServerEnvironment({
+        ...productionEnvironment,
+        INVENTORY_CRON_SECRET: "too-short",
+      }),
+    ).toThrow("INVENTORY_CRON_SECRET");
+  });
+
   it("rejects an application environment that differs from NODE_ENV", () => {
     expect(() =>
       parseServerEnvironment({

@@ -9,8 +9,8 @@
 | `products`            | Public catalog                                  | Embed only bounded images and references; active catalog records |
 | `product_variants`    | Independent SKU attributes and prices           | Inventory and stock remain separate                              |
 | `categories`          | Category hierarchy                              | Parent changes must be cycle-safe                                |
-| `inventory_locations` | Warehouse/store identifiers                     | Retain stable canonical IDs                                      |
-| `inventory_balances`  | Authoritative SKU/location balance              | Unique `(variantId, locationId)`                                 |
+| `inventory_locations` | Warehouse/store identifiers                     | Retain stable canonical codes                                    |
+| `inventory_balances`  | Authoritative SKU/location balance              | Unique `(variantId, locationCode)`                               |
 | `inventory_movements` | Append-only stock ledger                        | Retain according to approved accounting policy                   |
 | `stock_reservations`  | Reservation lines                               | Group by reservation ID; expire and index by state               |
 | `carts`               | Optional server cart                            | Bound line count and expiry                                      |
@@ -55,7 +55,7 @@ Representative candidates include:
 - HMAC-only `(phoneLookupHmac, createdAt)` and `(emailLookupHmac, createdAt)`
 - Unique order tracking token hash lookup
 - `(fulfillmentState, createdAt, _id)` and `(state, expiresAt)`
-- Unique `(variantId, locationId)` inventory balances
+- Unique `(variantId, locationCode)` inventory balances
 - `(state, createdAt)` outbox work
 - Unique `(provider, eventId)` webhook deduplication
 

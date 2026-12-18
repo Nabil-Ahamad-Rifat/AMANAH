@@ -10,6 +10,7 @@ import {
 import { getAppDatabase, getAppMongoClient } from "@/lib/server/db/database";
 import {
   DEFAULT_INVENTORY_LOCATION,
+  MAX_RECONCILIATION_MOVEMENTS,
   RESERVATION_TTL_MS,
   type InventoryAdjustmentInput,
   type InventoryLocationCreateInput,
@@ -33,6 +34,7 @@ type InventoryLocationDocument = {
   code: string;
   name: string;
   status: "active" | "archived";
+  activeWriteLeases?: number;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -164,7 +166,8 @@ export async function ensureInventoryIndexes(db?: Db): Promise<void> {
     indexesPromise = (async () => {
       const database = db ?? (await getAppDatabase());
       await Promise.all([
-        database.collection<InventoryLocationDocument>("inventoryLocations")
+        database
+          .collection<InventoryLocationDocument>("inventoryLocations")
           .createIndexes([
             {
               key: { code: 1 },
@@ -176,7 +179,8 @@ export async function ensureInventoryIndexes(db?: Db): Promise<void> {
               name: "inventory_locations_status_code",
             },
           ]),
-        database.collection<InventoryBalanceDocument>("inventoryBalances")
+        database
+          .collection<InventoryBalanceDocument>("inventoryBalances")
           .createIndexes([
             {
               key: { variantId: 1, locationCode: 1 },
@@ -192,7 +196,8 @@ export async function ensureInventoryIndexes(db?: Db): Promise<void> {
               name: "inventory_balances_product_id",
             },
           ]),
-        database.collection<InventoryMovementDocument>("inventoryMovements")
+        database
+          .collection<InventoryMovementDocument>("inventoryMovements")
           .createIndexes([
             {
               key: { operationId: 1, operationIndex: 1 },
@@ -208,15 +213,16 @@ export async function ensureInventoryIndexes(db?: Db): Promise<void> {
               name: "inventory_movements_location_time",
             },
           ]),
-        database.collection<InventoryOperationDocument>("inventoryOperations")
+        database
+          .collection<InventoryOperationDocument>("inventoryOperations")
           .createIndexes([
             {
-              key: { _id: 1 },
-              name: "inventory_operations_key_unique",
-              unique: true,
+              key: { actorId: 1, createdAt: -1 },
+              name: "inventory_operations_actor_time",
             },
           ]),
-        database.collection<StockReservationDocument>("stockReservations")
+        database
+          .collection<StockReservationDocument>("stockReservations")
           .createIndexes([
             {
               key: { operationId: 1 },
@@ -309,7 +315,20 @@ function toReservationDto(
 }
 
 function stableFingerprint(value: unknown): string {
-  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const normalize = (input: unknown): unknown => {
+    if (Array.isArray(input)) return input.map(normalize);
+    if (input && typeof input === "object") {
+      return Object.fromEntries(
+        Object.entries(input)
+          .sort(([left], [right]) => left.localeCompare(right))
+          .map(([key, nested]) => [key, normalize(nested)]),
+      );
+    }
+    return input;
+  };
+  return createHash("sha256")
+    .update(JSON.stringify(normalize(value)))
+    .digest("hex");
 }
 
 async function runIdempotentTransaction<TResult>(
@@ -321,15 +340,19 @@ async function runIdempotentTransaction<TResult>(
     db: Db,
     session: ClientSession,
     operationId: string,
+    leaseLocation: (code: string) => Promise<InventoryLocationDocument>,
   ) => Promise<TResult>,
 ): Promise<TResult> {
-  const client = await getAppMongoClient();
-  const db = client.db();
+  const [client, db] = await Promise.all([
+    getAppMongoClient(),
+    getAppDatabase(),
+  ]);
   await ensureInventoryIndexes(db);
-  const operationId = `${kind}:${idempotencyKey}`;
+  const operationId = `${kind}:${actorId}:${idempotencyKey}`;
   const fingerprint = stableFingerprint(input);
-  const operations =
-    db.collection<InventoryOperationDocument<TResult>>("inventoryOperations");
+  const operations = db.collection<InventoryOperationDocument<TResult>>(
+    "inventoryOperations",
+  );
   const session = client.startSession();
   try {
     try {
@@ -345,7 +368,54 @@ async function runIdempotentTransaction<TResult>(
             }
             return existing.result;
           }
-          const value = await work(db, session, operationId);
+          const leasedLocations = new Set<string>();
+          const leaseLocation = async (
+            code: string,
+          ): Promise<InventoryLocationDocument> => {
+            if (leasedLocations.has(code)) {
+              const location = await db
+                .collection<InventoryLocationDocument>("inventoryLocations")
+                .findOne({ _id: code, status: "active" }, { session });
+              if (!location) throw new InventoryError("location_unavailable");
+              return location;
+            }
+            const leased = await db
+              .collection<InventoryLocationDocument>("inventoryLocations")
+              .findOneAndUpdate(
+                {
+                  _id: code,
+                  status: "active",
+                  $or: [
+                    { activeWriteLeases: { $exists: false } },
+                    { activeWriteLeases: { $lt: 100_000 } },
+                  ],
+                },
+                {
+                  $inc: { activeWriteLeases: 1 },
+                  $set: { updatedAt: new Date() },
+                },
+                { returnDocument: "after", session },
+              );
+            if (!leased) throw new InventoryError("location_unavailable");
+            leasedLocations.add(code);
+            return leased;
+          };
+          const value = await work(db, session, operationId, leaseLocation);
+          for (const code of leasedLocations) {
+            const released = await db
+              .collection<InventoryLocationDocument>("inventoryLocations")
+              .updateOne(
+                { _id: code, activeWriteLeases: { $gt: 0 } },
+                {
+                  $inc: { activeWriteLeases: -1 },
+                  $set: { updatedAt: new Date() },
+                },
+                { session },
+              );
+            if (released.matchedCount !== 1) {
+              throw new Error("Inventory location lease could not be released");
+            }
+          }
           await operations.insertOne(
             {
               _id: operationId,
@@ -384,36 +454,30 @@ async function runIdempotentTransaction<TResult>(
   }
 }
 
-async function requireActiveLocation(
-  db: Db,
-  session: ClientSession,
-  code: string,
-): Promise<InventoryLocationDocument> {
-  const location = await db
-    .collection<InventoryLocationDocument>("inventoryLocations")
-    .findOne({ _id: code, status: "active" }, { session });
-  if (!location) throw new InventoryError("location_unavailable");
-  return location;
-}
-
 async function requireInventoryVariant(
   db: Db,
   session: ClientSession,
   variantId: string,
+  activeOnly = true,
 ): Promise<{ productId: ObjectId; variantId: ObjectId }> {
   const variant = await db
-    .collection<{ _id: ObjectId; productId: ObjectId; status: string }>(
-      "productVariants",
-    )
+    .collection<{
+      _id: ObjectId;
+      productId: ObjectId;
+      status: string;
+    }>("productVariants")
     .findOne(
-      { _id: new ObjectId(variantId), status: "active" },
+      {
+        _id: new ObjectId(variantId),
+        ...(activeOnly ? { status: "active" } : {}),
+      },
       { projection: { _id: 1, productId: 1, status: 1 }, session },
     );
   if (!variant) throw new InventoryError("not_found");
   const product = await db
     .collection<{ _id: ObjectId; status: string }>("products")
     .findOne(
-      { _id: variant.productId, status: "active" },
+      { _id: variant.productId, ...(activeOnly ? { status: "active" } : {}) },
       { projection: { _id: 1 }, session },
     );
   if (!product) throw new InventoryError("not_found");
@@ -493,29 +557,31 @@ async function writeBalanceMovement(
   if (updated.matchedCount !== 1) {
     throw new InventoryError("inventory_conflict");
   }
-  await db.collection<InventoryMovementDocument>("inventoryMovements").insertOne(
-    {
-      _id: new ObjectId(),
-      operationId: input.operationId,
-      operationIndex: input.operationIndex,
-      productId: input.productId,
-      variantId: input.variantId,
-      locationCode: input.locationCode,
-      ...(input.relatedLocationCode
-        ? { relatedLocationCode: input.relatedLocationCode }
-        : {}),
-      movementType: input.movementType,
-      deltas: input.deltas,
-      before,
-      after,
-      reason: input.reason,
-      actorId: input.actorId,
-      correlationId: input.correlationId,
-      ...(input.reservationId ? { reservationId: input.reservationId } : {}),
-      createdAt: now,
-    },
-    { session },
-  );
+  await db
+    .collection<InventoryMovementDocument>("inventoryMovements")
+    .insertOne(
+      {
+        _id: new ObjectId(),
+        operationId: input.operationId,
+        operationIndex: input.operationIndex,
+        productId: input.productId,
+        variantId: input.variantId,
+        locationCode: input.locationCode,
+        ...(input.relatedLocationCode
+          ? { relatedLocationCode: input.relatedLocationCode }
+          : {}),
+        movementType: input.movementType,
+        deltas: input.deltas,
+        before,
+        after,
+        reason: input.reason,
+        actorId: input.actorId,
+        correlationId: input.correlationId,
+        ...(input.reservationId ? { reservationId: input.reservationId } : {}),
+        createdAt: now,
+      },
+      { session },
+    );
   return { ...current, ...after, updatedAt: now };
 }
 
@@ -534,7 +600,8 @@ export async function createInventoryLocation(
     updatedAt: now,
   };
   try {
-    await db.collection<InventoryLocationDocument>("inventoryLocations")
+    await db
+      .collection<InventoryLocationDocument>("inventoryLocations")
       .insertOne(location);
   } catch (error) {
     if (isDuplicateKey(error)) throw new InventoryError("duplicate_location");
@@ -547,27 +614,43 @@ export async function ensureDefaultInventoryLocation(): Promise<void> {
   const db = await getAppDatabase();
   await ensureInventoryIndexes(db);
   const now = new Date();
-  await db.collection<InventoryLocationDocument>("inventoryLocations").updateOne(
-    { _id: DEFAULT_INVENTORY_LOCATION.code },
-    {
-      $setOnInsert: {
-        code: DEFAULT_INVENTORY_LOCATION.code,
-        name: DEFAULT_INVENTORY_LOCATION.name,
-        status: "active",
-        createdAt: now,
-        updatedAt: now,
+  await db
+    .collection<InventoryLocationDocument>("inventoryLocations")
+    .updateOne(
+      { _id: DEFAULT_INVENTORY_LOCATION.code },
+      {
+        $setOnInsert: {
+          code: DEFAULT_INVENTORY_LOCATION.code,
+          name: DEFAULT_INVENTORY_LOCATION.name,
+          status: "active",
+          createdAt: now,
+          updatedAt: now,
+        },
       },
-    },
-    { upsert: true },
-  );
+      { upsert: true },
+    );
 }
 
-export async function listInventoryLocations(): Promise<InventoryLocationDto[]> {
+export async function listInventoryLocations(): Promise<
+  InventoryLocationDto[]
+> {
   const db = await getAppDatabase();
   await ensureInventoryIndexes(db);
   const locations = await db
     .collection<InventoryLocationDocument>("inventoryLocations")
-    .find({}, { projection: { _id: 1, code: 1, name: 1, status: 1, createdAt: 1, updatedAt: 1 } })
+    .find(
+      {},
+      {
+        projection: {
+          _id: 1,
+          code: 1,
+          name: 1,
+          status: 1,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+    )
     .sort({ code: 1 })
     .limit(100)
     .toArray();
@@ -578,65 +661,105 @@ export async function setInventoryLocationStatus(
   code: string,
   status: "active" | "archived",
 ): Promise<InventoryLocationDto> {
-  const db = await getAppDatabase();
+  const [client, db] = await Promise.all([
+    getAppMongoClient(),
+    getAppDatabase(),
+  ]);
   await ensureInventoryIndexes(db);
-  const locations = db.collection<InventoryLocationDocument>("inventoryLocations");
-  const location = await locations.findOne({ _id: code });
-  if (!location) throw new InventoryError("not_found");
-  if (status === "archived" && location.status !== "archived") {
-    const [activeLocations, occupiedBalances, pendingReservations] =
-      await Promise.all([
-        locations.countDocuments({ status: "active", _id: { $ne: code } }),
-        db.collection<InventoryBalanceDocument>("inventoryBalances").countDocuments({
-          locationCode: code,
-          $or: [
-            { onHand: { $gt: 0 } },
-            { reserved: { $gt: 0 } },
-            { damaged: { $gt: 0 } },
-          ],
-        }),
-        db.collection<StockReservationDocument>("stockReservations")
-          .countDocuments({
-            state: "pending",
-            "lines.locationCode": code,
-          }),
-      ]);
-    if (activeLocations === 0 || occupiedBalances > 0 || pendingReservations > 0) {
-      throw new InventoryError("location_unavailable");
-    }
+  const locations =
+    db.collection<InventoryLocationDocument>("inventoryLocations");
+  const session = client.startSession();
+  try {
+    return await session.withTransaction(async () => {
+      const location = await locations.findOne({ _id: code }, { session });
+      if (!location) throw new InventoryError("not_found");
+      if (status === "archived" && location.status !== "archived") {
+        const [activeLocations, occupiedBalances, pendingReservations] =
+          await Promise.all([
+            locations.countDocuments(
+              { status: "active", _id: { $ne: code } },
+              { session },
+            ),
+            db
+              .collection<InventoryBalanceDocument>("inventoryBalances")
+              .countDocuments(
+                {
+                  locationCode: code,
+                  $or: [
+                    { onHand: { $gt: 0 } },
+                    { reserved: { $gt: 0 } },
+                    { damaged: { $gt: 0 } },
+                  ],
+                },
+                { session },
+              ),
+            db
+              .collection<StockReservationDocument>("stockReservations")
+              .countDocuments(
+                { state: "pending", "lines.locationCode": code },
+                { session },
+              ),
+          ]);
+        if (
+          activeLocations === 0 ||
+          occupiedBalances > 0 ||
+          pendingReservations > 0
+        ) {
+          throw new InventoryError("location_unavailable");
+        }
+      }
+      const updated = await locations.updateOne(
+        {
+          _id: code,
+          status: location.status,
+          ...(status === "archived"
+            ? {
+                $or: [
+                  { activeWriteLeases: { $exists: false } },
+                  { activeWriteLeases: 0 },
+                ],
+              }
+            : {}),
+        },
+        { $set: { status, updatedAt: new Date() } },
+        { session },
+      );
+      if (updated.matchedCount !== 1) {
+        throw new InventoryError("inventory_conflict");
+      }
+      const result = await locations.findOne({ _id: code }, { session });
+      if (!result) throw new InventoryError("not_found");
+      return toLocationDto(result);
+    });
+  } finally {
+    await session.endSession();
   }
-  const updated = await locations.findOneAndUpdate(
-    { _id: code, status: location.status },
-    { $set: { status, updatedAt: new Date() } },
-    { returnDocument: "after" },
-  );
-  if (!updated) throw new InventoryError("inventory_conflict");
-  return toLocationDto(updated);
 }
 
 async function applyStockOperation(
   kind: string,
-  input: InventoryReceiveInput | InventoryAdjustmentInput | InventoryQuantityOperationInput,
+  input:
+    | InventoryReceiveInput
+    | InventoryAdjustmentInput
+    | InventoryQuantityOperationInput,
   operationKey: string,
   actorId: string,
   movementType: InventoryMovementType,
   deltas: (quantity: number) => InventoryBalanceDelta,
+  activeOnly = false,
 ): Promise<InventoryBalanceDto> {
   return runIdempotentTransaction(
     kind,
     operationKey,
     input,
     actorId,
-    async (db, session, operationId) => {
-      const location = await requireActiveLocation(
-        db,
-        session,
-        input.locationCode,
-      );
+    async (db, session, operationId, leaseLocation) => {
+      const location = await leaseLocation(input.locationCode);
       const productVariant = await requireInventoryVariant(
         db,
         session,
         input.variantId,
+        activeOnly,
       );
       const state = await writeBalanceMovement(db, session, {
         operationId,
@@ -650,7 +773,9 @@ async function applyStockOperation(
         reason: input.reason,
         actorId,
         correlationId: operationId,
-        allowCreate: movementType === "stock_received" || movementType === "opening_balance",
+        allowCreate:
+          movementType === "stock_received" ||
+          movementType === "opening_balance",
       });
       return toBalanceDto(state);
     },
@@ -669,6 +794,7 @@ export function receiveStock(
     actorId,
     "stock_received",
     (quantity) => ({ onHand: quantity, reserved: 0, damaged: 0 }),
+    true,
   );
 }
 
@@ -682,12 +808,13 @@ export function setOpeningBalance(
     operationKey,
     input,
     actorId,
-    async (db, session, operationId) => {
-      const location = await requireActiveLocation(db, session, input.locationCode);
+    async (db, session, operationId, leaseLocation) => {
+      const location = await leaseLocation(input.locationCode);
       const productVariant = await requireInventoryVariant(
         db,
         session,
         input.variantId,
+        true,
       );
       const existingMovement = await db
         .collection<InventoryMovementDocument>("inventoryMovements")
@@ -698,7 +825,18 @@ export function setOpeningBalance(
           },
           { projection: { _id: 1 }, session },
         );
-      if (existingMovement) throw new InventoryError("opening_balance_exists");
+      const existingBalance = await db
+        .collection<InventoryBalanceDocument>("inventoryBalances")
+        .findOne(
+          {
+            variantId: productVariant.variantId,
+            locationCode: location.code,
+          },
+          { projection: { _id: 1 }, session },
+        );
+      if (existingMovement || existingBalance) {
+        throw new InventoryError("opening_balance_exists");
+      }
       const state = await writeBalanceMovement(db, session, {
         operationId,
         operationIndex: 0,
@@ -726,12 +864,13 @@ export function adjustStock(
     operationKey,
     input,
     actorId,
-    async (db, session, operationId) => {
-      const location = await requireActiveLocation(db, session, input.locationCode);
+    async (db, session, operationId, leaseLocation) => {
+      const location = await leaseLocation(input.locationCode);
       const productVariant = await requireInventoryVariant(
         db,
         session,
         input.variantId,
+        false,
       );
       const state = await writeBalanceMovement(db, session, {
         operationId,
@@ -783,6 +922,36 @@ export function disposeDamagedStock(
   );
 }
 
+export function recordSaleableReturn(
+  input: InventoryQuantityOperationInput,
+  operationKey: string,
+  actorId: string,
+): Promise<InventoryBalanceDto> {
+  return applyStockOperation(
+    "saleable_return",
+    input,
+    operationKey,
+    actorId,
+    "saleable_return",
+    (quantity) => ({ onHand: quantity, reserved: 0, damaged: 0 }),
+  );
+}
+
+export function recordDamagedReturn(
+  input: InventoryQuantityOperationInput,
+  operationKey: string,
+  actorId: string,
+): Promise<InventoryBalanceDto> {
+  return applyStockOperation(
+    "damaged_return",
+    input,
+    operationKey,
+    actorId,
+    "damaged_return",
+    (quantity) => ({ onHand: quantity, reserved: 0, damaged: quantity }),
+  );
+}
+
 export function transferStock(
   input: InventoryTransferInput,
   operationKey: string,
@@ -793,13 +962,14 @@ export function transferStock(
     operationKey,
     input,
     actorId,
-    async (db, session, operationId) => {
-      await requireActiveLocation(db, session, input.sourceLocationCode);
-      await requireActiveLocation(db, session, input.destinationLocationCode);
+    async (db, session, operationId, leaseLocation) => {
+      await leaseLocation(input.sourceLocationCode);
+      await leaseLocation(input.destinationLocationCode);
       const productVariant = await requireInventoryVariant(
         db,
         session,
         input.variantId,
+        false,
       );
       const source = await writeBalanceMovement(db, session, {
         operationId,
@@ -843,10 +1013,10 @@ export async function reserveStock(
     operationKey,
     input,
     "system",
-    async (db, session, operationId) => {
+    async (db, session, operationId, leaseLocation) => {
       const lines: StockReservationLine[] = [];
       for (const line of input.lines) {
-        await requireActiveLocation(db, session, line.locationCode);
+        await leaseLocation(line.locationCode);
         const productVariant = await requireInventoryVariant(
           db,
           session,
@@ -900,7 +1070,8 @@ async function transitionReservation(
     input,
     "system",
     async (db, session, operationId) => {
-      const reservations = db.collection<StockReservationDocument>("stockReservations");
+      const reservations =
+        db.collection<StockReservationDocument>("stockReservations");
       const reservation = await reservations.findOne(
         { _id: new ObjectId(reservationId), state: "pending" },
         { session },
@@ -911,6 +1082,13 @@ async function transitionReservation(
           { session },
         );
         if (!existing) throw new InventoryError("not_found");
+        throw new InventoryError("reservation_conflict");
+      }
+      const currentTime = new Date();
+      if (
+        (to === "committed" && reservation.expiresAt <= currentTime) ||
+        (to === "expired" && reservation.expiresAt > currentTime)
+      ) {
         throw new InventoryError("reservation_conflict");
       }
       for (let index = 0; index < reservation.lines.length; index += 1) {
@@ -980,16 +1158,35 @@ export function expireStockReservation(
 export async function expirePendingReservations(
   now = new Date(),
   limit = 100,
+  onlyReservationIds?: string[],
 ): Promise<{ processed: number; failedIds: string[] }> {
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
     throw new Error("Expiry batch limit is outside the allowed range");
+  }
+  if (
+    onlyReservationIds &&
+    (onlyReservationIds.length === 0 ||
+      onlyReservationIds.length > 500 ||
+      onlyReservationIds.some((id) => !/^[a-f0-9]{24}$/u.test(id)))
+  ) {
+    throw new Error("Reservation filter is outside the allowed range");
   }
   const db = await getAppDatabase();
   await ensureInventoryIndexes(db);
   const expired = await db
     .collection<StockReservationDocument>("stockReservations")
     .find(
-      { state: "pending", expiresAt: { $lte: now } },
+      {
+        state: "pending",
+        expiresAt: { $lte: now },
+        ...(onlyReservationIds
+          ? {
+              _id: {
+                $in: onlyReservationIds.map((id) => new ObjectId(id)),
+              },
+            }
+          : {}),
+      },
       { projection: { _id: 1 }, maxTimeMS: 3_000 },
     )
     .sort({ expiresAt: 1, _id: 1 })
@@ -1009,6 +1206,16 @@ export async function expirePendingReservations(
         continue;
       }
       failedIds.push(reservation._id.toHexString());
+      console.error(
+        JSON.stringify({
+          timestamp: new Date().toISOString(),
+          level: "error",
+          event: "inventory_expiry_failed",
+          reservationId: reservation._id.toHexString(),
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        }),
+      );
+      break;
     }
   }
   return { processed, failedIds };
@@ -1108,7 +1315,8 @@ export async function reconcileInventoryBalance(input: {
 }): Promise<{
   balance: InventoryBalanceDto | null;
   ledger: InventoryBalanceState;
-  matches: boolean;
+  matches: boolean | null;
+  complete: boolean;
 }> {
   const db = await getAppDatabase();
   await ensureInventoryIndexes(db);
@@ -1125,15 +1333,18 @@ export async function reconcileInventoryBalance(input: {
       onHand: number;
       reserved: number;
       damaged: number;
+      movementCount: number;
     }>(
       [
         { $match: { variantId, locationCode: input.locationCode } },
+        { $limit: MAX_RECONCILIATION_MOVEMENTS + 1 },
         {
           $group: {
             _id: null,
             onHand: { $sum: "$deltas.onHand" },
             reserved: { $sum: "$deltas.reserved" },
             damaged: { $sum: "$deltas.damaged" },
+            movementCount: { $sum: 1 },
           },
         },
       ],
@@ -1142,16 +1353,19 @@ export async function reconcileInventoryBalance(input: {
     .toArray();
   const ledger = movements[0] ?? { onHand: 0, reserved: 0, damaged: 0 };
   const current = balance ? toBalanceDto(balance) : null;
+  const complete = ledger.movementCount <= MAX_RECONCILIATION_MOVEMENTS;
   return {
     balance: current,
-    ledger,
-    matches:
-      (current?.onHand ?? 0) === ledger.onHand &&
-      (current?.reserved ?? 0) === ledger.reserved &&
-      (current?.damaged ?? 0) === ledger.damaged,
+    ledger: {
+      onHand: ledger.onHand,
+      reserved: ledger.reserved,
+      damaged: ledger.damaged,
+    },
+    complete,
+    matches: complete
+      ? (current?.onHand ?? 0) === ledger.onHand &&
+        (current?.reserved ?? 0) === ledger.reserved &&
+        (current?.damaged ?? 0) === ledger.damaged
+      : null,
   };
-}
-
-export async function ensureMainLocationForBootstrap(): Promise<void> {
-  await ensureDefaultInventoryLocation();
 }

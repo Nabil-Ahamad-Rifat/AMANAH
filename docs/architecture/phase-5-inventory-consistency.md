@@ -2,7 +2,9 @@
 
 ## Status
 
-Planning complete; implementation has not started.
+Implementation complete. Automated verification passes; transactional
+integration verification remains pending a reachable replica-set or Atlas
+MongoDB.
 
 Phase 5 follows the Phase 4 catalog API and implements authoritative stock
 balances, an append-only inventory ledger, and recoverable stock reservations.
@@ -28,13 +30,16 @@ later roadmap phases.
   A standalone MongoDB server is insufficient for transaction verification.
 - Confirm variant identifiers and SKU uniqueness are the inventory identity
   boundary. Inventory belongs to variants, not product documents.
-- Agree on the initial location identifier and reservation expiry policy before
-  implementation. A single initial location is acceptable, but location
-  semantics must remain explicit and stable.
+- The default location is `MAIN` / `Main Warehouse`; bootstrap creates no stock.
+- Reservations expire after 15 minutes, with a maximum of 20 lines and 1,000
+  units per line.
+- Second-person approval is not required initially. Receive and adjustment
+  operations require the appropriate permission, reason, idempotency key, actor
+  attribution, and audit event.
 
 ## Domain invariants
 
-- Maintain one balance document per `(variantId, locationId)`.
+- Maintain one balance document per `(variantId, locationCode)`.
 - `onHand` includes reserved and damaged units. `reserved` and `damaged` are
   subsets of `onHand`; calculate `available = onHand - reserved - damaged`.
 - Never persist or independently mutate an `available` counter.
@@ -53,7 +58,7 @@ later roadmap phases.
 
 ### Inventory locations
 
-Store stable location IDs, canonical codes, display names, active/archive
+Store stable location codes, display names, active/archive
 status, and timestamps. Do not encode the only location as an implicit
 application default. Location deletion is not allowed after balances or
 movements reference it; inactive locations remain available for historical
@@ -61,17 +66,18 @@ records.
 
 ### Inventory balances
 
-Store `variantId`, `locationId`, `onHand`, `reserved`, `damaged`,
+Store `variantId`, `locationCode`, `onHand`, `reserved`, `damaged`,
 `schemaVersion`, and created/updated timestamps. Use a unique compound index
-on `(variantId, locationId)`. Apply bounded projections and fixed query
+on `(variantId, locationCode)`. Apply bounded projections and fixed query
 filters in repository methods.
 
 ### Inventory movements
 
-Store product and variant references, location, movement type, signed quantity
-delta, operation key, before/after balance snapshots, reason, actor, correlation
-ID, and timestamp. Movement documents are insert-only. Add a unique index for
-the operation key's idempotency scope and indexes for `(variantId, locationId,
+Store product and variant references, location, movement type, signed deltas to
+`onHand`, `reserved`, and `damaged`, operation ID and entry index,
+before/after balance snapshots, reason, actor, correlation ID, and timestamp.
+Movement documents are insert-only. Add a unique index for
+the operation ID/entry pair and indexes for `(variantId, locationCode,
 createdAt)` and location/time audit queries.
 
 Movement types include opening balance, stock received, manual adjustment,
@@ -138,9 +144,37 @@ from balances and movements.
      aborts, index creation, and retry behavior.
    - Run all existing tests, typecheck, lint, formatting, dependency audit, and
      production build.
+   - Set `INVENTORY_INTEGRATION_MONGODB_URI` to a disposable replica-set URI to
+     enable `repository.integration.test.ts`; it uses the `ecommerce_test`
+     database and removes only records created by its unique test IDs.
+
+## Implemented interfaces
+
+- `POST /api/admin/inventory/locations` creates a location; `GET` lists
+  locations. `PATCH /api/admin/inventory/locations/[code]` archives or
+  reactivates a location only when archive invariants hold.
+- `GET /api/admin/inventory/balances` returns bounded, cursor-paginated balance
+  DTOs with calculated availability.
+- `GET /api/admin/inventory/movements` returns bounded, cursor-paginated,
+  audit-permission-protected movement history.
+- `POST /api/admin/inventory/operations` handles opening balance, receive,
+  adjustment, quarantine, disposal, returns, and transfer operations. It
+  requires `Idempotency-Key` and a reason; operation-specific permissions are
+  checked server-side.
+- `GET /api/admin/inventory/reconciliation` compares one variant/location
+  balance with its ledger. Reconciliation reports `complete: false` when more
+  than 10,000 movements would be required; it never repairs data automatically.
+- `POST /api/internal/inventory/expire` runs a bounded expiry batch and requires
+  an exact Bearer token from `INVENTORY_CRON_SECRET`. Production configuration
+  requires this secret; schedule the endpoint with a trusted job runner.
+- Run `npm run inventory:bootstrap-default-location` locally to idempotently
+  create `MAIN` / `Main Warehouse`. This command never adds inventory.
 
 ## Tests and acceptance criteria
 
+- `repository.integration.test.ts` is gated by
+  `INVENTORY_INTEGRATION_MONGODB_URI`; it is skipped in the normal test suite
+  unless a disposable transaction-capable MongoDB is configured.
 - Concurrent reservations against the final available unit result in exactly
   one successful reservation.
 - Repeated reserve, release, commit, cancel-release, and expiry attempts do not
@@ -162,15 +196,15 @@ from balances and movements.
   duplicate operation keys, stale state, insufficient stock, transaction
   failures, and retry behavior.
 
-## Decisions to confirm before implementation
+## Operational follow-up
 
-- Initial location code/name and how the first real on-hand quantities will be
-  entered.
-- Reservation TTL and whether it is fixed for the initial release.
-- Maximum reservation line count and per-line quantity.
-- Whether stock receive/adjust operations require a second-person approval in
-  the initial staff workflow.
-- Transaction-capable MongoDB test and deployment environments.
+- Enter actual opening quantities only through the audited
+  `opening_balance` operation after physically verifying stock.
+- Configure `INVENTORY_CRON_SECRET` as a random secret of at least 32 characters
+  in production and schedule the expiry endpoint.
+- Verify indexes, transaction rollback, concurrent final-unit reservations,
+  and expiry recovery against a disposable replica-set MongoDB before declaring
+  Phase 5 fully verified.
 
 Cart, coupon, checkout, order commitment, returns workflow, and customer-facing
 availability indicators remain out of scope until their corresponding roadmap

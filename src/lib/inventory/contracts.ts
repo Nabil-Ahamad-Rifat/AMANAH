@@ -1,8 +1,5 @@
 import { z } from "zod";
-import {
-  normalizedTextSchema,
-  objectIdSchema,
-} from "@/lib/server/validation";
+import { normalizedTextSchema, objectIdSchema } from "@/lib/server/validation";
 
 export const DEFAULT_INVENTORY_LOCATION = {
   code: "MAIN",
@@ -14,6 +11,7 @@ export const MAX_RESERVATION_LINES = 20;
 export const MAX_RESERVATION_LINE_QUANTITY = 1_000;
 export const RESERVATION_TTL_MS = 15 * 60 * 1_000;
 export const MAX_INVENTORY_PAGE_SIZE = 50;
+export const MAX_RECONCILIATION_MOVEMENTS = 10_000;
 
 export const inventoryLocationCodeSchema = z
   .string()
@@ -153,11 +151,42 @@ export const inventoryListQuerySchema = z
       .min(1)
       .max(MAX_INVENTORY_PAGE_SIZE)
       .default(20),
-    cursor: z.string().regex(/^[a-f0-9]{24}$/u).optional(),
+    cursor: z
+      .string()
+      .regex(/^[a-f0-9]{24}$/u)
+      .optional(),
     locationCode: inventoryLocationCodeSchema.optional(),
     variantId: objectIdSchema.optional(),
   })
   .strict();
+
+export const inventoryReconciliationQuerySchema = z
+  .object({
+    variantId: objectIdSchema,
+    locationCode: inventoryLocationCodeSchema,
+  })
+  .strict();
+
+export const inventoryOperationSchema = z.discriminatedUnion("type", [
+  inventoryReceiveSchema.extend({ type: z.literal("receive") }).strict(),
+  inventoryReceiveSchema
+    .extend({ type: z.literal("opening_balance") })
+    .strict(),
+  inventoryAdjustmentSchema.extend({ type: z.literal("adjustment") }).strict(),
+  inventoryQuantityOperationSchema
+    .extend({ type: z.literal("quarantine") })
+    .strict(),
+  inventoryQuantityOperationSchema
+    .extend({ type: z.literal("disposal") })
+    .strict(),
+  inventoryQuantityOperationSchema
+    .extend({ type: z.literal("saleable_return") })
+    .strict(),
+  inventoryQuantityOperationSchema
+    .extend({ type: z.literal("damaged_return") })
+    .strict(),
+  inventoryTransferSchema.extend({ type: z.literal("transfer") }).strict(),
+]);
 
 export const inventoryMovementTypeSchema = z.enum([
   "opening_balance",
@@ -188,6 +217,4 @@ export type InventoryQuantityOperationInput = z.infer<
 >;
 export type InventoryTransferInput = z.infer<typeof inventoryTransferSchema>;
 export type StockReservationInput = z.infer<typeof stockReservationSchema>;
-export type InventoryMovementType = z.infer<
-  typeof inventoryMovementTypeSchema
->;
+export type InventoryMovementType = z.infer<typeof inventoryMovementTypeSchema>;

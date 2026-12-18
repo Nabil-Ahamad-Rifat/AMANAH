@@ -69,6 +69,7 @@ const environmentSchema = z
       .min(32, "BETTER_AUTH_SECRET must be at least 32 characters"),
     ...smtpFields,
     ...cloudinaryFields,
+    INVENTORY_CRON_SECRET: z.string().min(32).optional(),
     MONGODB_DATABASE: z.string().min(1),
     MONGODB_URI: mongoUriSchema,
     HSTS_ENABLED: z.enum(["true", "false"]).default("false"),
@@ -168,6 +169,18 @@ const environmentSchema = z
         code: "custom",
         path: ["CLOUDINARY_CLOUD_NAME"],
         message: "Cloudinary configuration is required in production",
+      });
+    }
+
+    if (
+      environment.APP_ENVIRONMENT === "production" &&
+      environment.INVENTORY_CRON_SECRET === undefined
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["INVENTORY_CRON_SECRET"],
+        message:
+          "Inventory reservation expiry secret is required in production",
       });
     }
   });

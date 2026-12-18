@@ -15,7 +15,7 @@ const globalForMongo = globalThis as typeof globalThis & {
 const cache = (globalForMongo.appMongoCache ??= {});
 
 export async function getAppMongoClient(): Promise<MongoClient> {
-  const { MONGODB_URI, MONGODB_DATABASE } = getServerEnvironment();
+  const { MONGODB_URI } = getServerEnvironment();
   if (!cache.connectPromise) {
     cache.client = new MongoClient(MONGODB_URI, {
       maxPoolSize: 10,
