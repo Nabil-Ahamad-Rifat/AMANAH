@@ -740,6 +740,20 @@ export async function listPublicCategories(): Promise<CategoryDto[]> {
   return categories.map(toCategoryDto);
 }
 
+export async function getPublicCategoryBySlug(
+  slug: string,
+): Promise<CategoryDto | null> {
+  const db = await getAppDatabase();
+  await ensureCatalogIndexes(db);
+  const category = await db
+    .collection<CategoryDocument>("categories")
+    .findOne(
+      { slug, status: "active" },
+      { projection: { _id: 1, name: 1, slug: 1, parentId: 1, status: 1 } },
+    );
+  return category ? toCategoryDto(category) : null;
+}
+
 export async function listStaffCategories(): Promise<CategoryDto[]> {
   const db = await getAppDatabase();
   await ensureCatalogIndexes(db);

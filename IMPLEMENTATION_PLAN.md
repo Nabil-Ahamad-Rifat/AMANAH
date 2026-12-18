@@ -1038,6 +1038,12 @@ Do not treat the public order reference as a secret or authorization credential.
 
 ## Phase 9: Storefront
 
+### Implementation plan
+
+See [Phase 9 Storefront](./docs/architecture/phase-9-storefront.md)
+for route structure, Server/Client Component boundaries, shopping-flow UX,
+SEO, cache, accessibility, performance, test plan, and acceptance gates.
+
 ### Step 1: Build core pages
 
 - Homepage
