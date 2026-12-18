@@ -60,6 +60,11 @@ const cloudinaryFields = {
   CLOUDINARY_API_SECRET: z.string().min(1).optional(),
 };
 
+const turnstileFields = {
+  TURNSTILE_SECRET_KEY: z.string().min(32).optional(),
+  TURNSTILE_VERIFY_URL: z.string().url().optional(),
+};
+
 const environmentSchema = z
   .object({
     APP_ENVIRONMENT: mongoEnvironmentSchema,
@@ -69,7 +74,9 @@ const environmentSchema = z
       .min(32, "BETTER_AUTH_SECRET must be at least 32 characters"),
     ...smtpFields,
     ...cloudinaryFields,
+    ...turnstileFields,
     INVENTORY_CRON_SECRET: z.string().min(32).optional(),
+    ORDER_IDEMPOTENCY_SECRET: z.string().min(32).optional(),
     MONGODB_DATABASE: z.string().min(1),
     MONGODB_URI: mongoUriSchema,
     HSTS_ENABLED: z.enum(["true", "false"]).default("false"),
@@ -181,6 +188,28 @@ const environmentSchema = z
         path: ["INVENTORY_CRON_SECRET"],
         message:
           "Inventory reservation expiry secret is required in production",
+      });
+    }
+
+    if (
+      environment.APP_ENVIRONMENT === "production" &&
+      environment.ORDER_IDEMPOTENCY_SECRET === undefined
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["ORDER_IDEMPOTENCY_SECRET"],
+        message: "Order idempotency HMAC secret is required in production",
+      });
+    }
+
+    if (
+      environment.APP_ENVIRONMENT === "production" &&
+      environment.TURNSTILE_SECRET_KEY === undefined
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["TURNSTILE_SECRET_KEY"],
+        message: "Turnstile CAPTCHA secret is required in production",
       });
     }
   });

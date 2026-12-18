@@ -759,6 +759,13 @@ Run an idempotent reservation-expiry worker that:
 
 ## Phase 6: Cart and Coupon Engine
 
+### Implementation plan
+
+See [Phase 6 Cart and Coupon Engine](./docs/architecture/phase-6-cart-coupon.md)
+for scope, planning decisions, server-authoritative totals, coupon concurrency,
+delivery-zone boundaries, inventory handoff rules, implementation steps,
+verification gates, and acceptance criteria.
+
 ### Step 1: Implement server-validated cart
 
 The server must recalculate:
@@ -837,6 +844,13 @@ Use integer minor-unit arithmetic and a documented rounding rule for every disco
 ---
 
 ## Phase 7: Order Transactions and Idempotency
+
+### Implementation plan
+
+See [Phase 7 Order Transactions and Idempotency](./docs/architecture/phase-7-order-transparency.md)
+for implementation decisions, transaction boundaries, idempotency, immutable
+order snapshots, stock/coupon coupling, state transitions, COD lifecycle,
+verification gates, and acceptance criteria.
 
 ### Step 1: Create the order transaction
 
@@ -948,6 +962,13 @@ The order transaction must also insert an `outbox_events` record in the same com
 ---
 
 ## Phase 8: Guest Checkout and Customer Order Access
+
+### Implementation plan
+
+See [Phase 8 Guest Checkout and Customer Order Access](./docs/architecture/phase-8-guest-checkout-tracking.md)
+for checkout UX/API boundaries, CAPTCHA and distributed abuse controls,
+tracking-token privacy, staff contact-history rules, implementation sequence,
+test plan, and acceptance gates.
 
 ### Step 1: Create guest checkout
 

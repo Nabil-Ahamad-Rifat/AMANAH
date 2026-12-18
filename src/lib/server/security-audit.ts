@@ -32,7 +32,11 @@ export type SecurityEvent =
   | "inventory_disposed"
   | "inventory_returned"
   | "inventory_transferred"
-  | "inventory_expiry_run";
+  | "inventory_expiry_run"
+  | "coupon_created"
+  | "delivery_zone_created"
+  | "order_created"
+  | "order_state_changed";
 
 export function logSecurityEvent(
   event: SecurityEvent,

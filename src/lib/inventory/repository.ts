@@ -1058,6 +1058,54 @@ export async function reserveStock(
   );
 }
 
+export async function reserveStockInTransaction(
+  db: Db,
+  session: import("mongodb").ClientSession,
+  input: StockReservationInput,
+  operationId: string,
+): Promise<StockReservationDto> {
+  const lines: StockReservationLine[] = [];
+  for (const line of input.lines) {
+    const productVariant = await requireInventoryVariant(
+      db,
+      session,
+      line.variantId,
+    );
+    await writeBalanceMovement(db, session, {
+      operationId,
+      operationIndex: lines.length,
+      ...productVariant,
+      locationCode: line.locationCode,
+      movementType: "stock_reserved",
+      deltas: { onHand: 0, reserved: line.quantity, damaged: 0 },
+      reason: "Checkout stock reserved",
+      actorId: "system",
+      correlationId: input.correlationId,
+      allowCreate: false,
+    });
+    lines.push({
+      ...productVariant,
+      locationCode: line.locationCode,
+      quantity: line.quantity,
+    });
+  }
+  const now = new Date();
+  const reservation: StockReservationDocument = {
+    _id: new ObjectId(),
+    operationId,
+    correlationId: input.correlationId,
+    lines,
+    state: "pending",
+    expiresAt: new Date(now.getTime() + RESERVATION_TTL_MS),
+    createdAt: now,
+    updatedAt: now,
+  };
+  await db
+    .collection<StockReservationDocument>("stockReservations")
+    .insertOne(reservation, { session });
+  return toReservationDto(reservation);
+}
+
 async function transitionReservation(
   reservationId: string,
   operationKey: string,
@@ -1153,6 +1201,58 @@ export function expireStockReservation(
     `expiry:${reservationId}`,
     "expired",
   );
+}
+
+export async function transitionStockReservationInTransaction(
+  db: Db,
+  session: import("mongodb").ClientSession,
+  reservationId: string,
+  operationId: string,
+  to: "committed" | "released",
+): Promise<StockReservationDto> {
+  const reservations =
+    db.collection<StockReservationDocument>("stockReservations");
+  const reservation = await reservations.findOne(
+    { _id: new ObjectId(reservationId), state: "pending" },
+    { session },
+  );
+  if (!reservation) throw new InventoryError("reservation_conflict");
+  if (to === "committed" && reservation.expiresAt <= new Date())
+    throw new InventoryError("reservation_conflict");
+  for (let index = 0; index < reservation.lines.length; index += 1) {
+    const line = reservation.lines[index];
+    const deltas =
+      to === "committed"
+        ? { onHand: -line.quantity, reserved: -line.quantity, damaged: 0 }
+        : { onHand: 0, reserved: -line.quantity, damaged: 0 };
+    await writeBalanceMovement(db, session, {
+      operationId,
+      operationIndex: index,
+      productId: line.productId,
+      variantId: line.variantId,
+      locationCode: line.locationCode,
+      movementType:
+        to === "committed" ? "sale_committed" : "reservation_released",
+      deltas,
+      reason: `Reservation ${to}`,
+      actorId: "system",
+      correlationId: reservation.correlationId,
+      reservationId: reservation._id,
+      allowCreate: false,
+    });
+  }
+  const updated = await reservations.findOneAndUpdate(
+    { _id: reservation._id, state: "pending" },
+    {
+      $set: {
+        state: to === "committed" ? "committed" : "released",
+        updatedAt: new Date(),
+      },
+    },
+    { returnDocument: "after", session },
+  );
+  if (!updated) throw new InventoryError("reservation_conflict");
+  return toReservationDto(updated);
 }
 
 export async function expirePendingReservations(

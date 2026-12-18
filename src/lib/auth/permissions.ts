@@ -7,6 +7,8 @@ export const permissions = [
   "inventory.receive",
   "inventory.adjust",
   "inventory.audit",
+  "coupon.manage",
+  "delivery.manage",
   "order.read",
   "order.confirm",
   "order.cancel",

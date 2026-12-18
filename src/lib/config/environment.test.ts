@@ -158,6 +158,8 @@ describe("parseServerEnvironment", () => {
       parseServerEnvironment({
         ...productionEnvironment,
         INVENTORY_CRON_SECRET: "cron-secret-that-is-at-least-32-characters",
+        ORDER_IDEMPOTENCY_SECRET: "order-secret-that-is-at-least-32-characters",
+        TURNSTILE_SECRET_KEY: "turnstile-secret-that-is-at-least-32-characters",
       }),
     ).not.toThrow();
     expect(() =>
