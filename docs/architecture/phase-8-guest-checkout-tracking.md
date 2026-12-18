@@ -2,7 +2,9 @@
 
 ## Status
 
-Planning complete; implementation not started.
+Implementation complete. Automated verification passes; live browser,
+distributed MongoDB rate-limit, and Turnstile checks remain external until a
+reachable environment is configured.
 
 Phase 7 provides the server-authoritative checkout transaction, order records,
 idempotency, tracking-token hash storage, state transitions, and COD lifecycle.

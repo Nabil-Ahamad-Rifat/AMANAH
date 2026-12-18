@@ -100,6 +100,13 @@ export function proxy(request: NextRequest) {
 
   response.headers.set("Content-Security-Policy", contentSecurityPolicy);
   response.headers.set("Cache-Control", "private, no-store");
+  if (
+    request.nextUrl.pathname === "/checkout" ||
+    request.nextUrl.pathname === "/tracking" ||
+    request.nextUrl.pathname.startsWith("/api/tracking/")
+  ) {
+    response.headers.set("Referrer-Policy", "no-referrer");
+  }
 
   return response;
 }

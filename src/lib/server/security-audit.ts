@@ -36,7 +36,11 @@ export type SecurityEvent =
   | "coupon_created"
   | "delivery_zone_created"
   | "order_created"
-  | "order_state_changed";
+  | "order_state_changed"
+  | "tracking_session_created"
+  | "tracking_lookup_denied"
+  | "order_contact_lookup"
+  | "tracking_token_revoked";
 
 export function logSecurityEvent(
   event: SecurityEvent,

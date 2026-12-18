@@ -6,7 +6,7 @@ export function createContentSecurityPolicy(
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${
       isDevelopment ? " 'unsafe-eval'" : ""
-    }`,
+    } https://challenges.cloudflare.com`,
     `style-src 'self' 'nonce-${nonce}'`,
     "img-src 'self' blob: data:",
     "font-src 'self'",
@@ -17,6 +17,7 @@ export function createContentSecurityPolicy(
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
+    "frame-src 'self' https://challenges.cloudflare.com",
   ];
 
   if (!isDevelopment) {

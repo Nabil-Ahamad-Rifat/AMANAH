@@ -9,6 +9,8 @@ import { createCheckoutOrder, OrderError } from "@/lib/orders/repository";
 import { fingerprintCheckout } from "@/lib/orders/policy";
 import { getServerEnvironment } from "@/lib/server/environment";
 import { logSecurityEvent } from "@/lib/server/security-audit";
+import { consumeAbuseLimit } from "@/lib/security/distributed-rate-limit";
+import { createHmac } from "node:crypto";
 
 async function verifyCaptcha(token: string): Promise<boolean> {
   const environment = getServerEnvironment();
@@ -52,10 +54,29 @@ export async function POST(request: Request) {
   );
   if (!idempotencyKey.success)
     return jsonResponse({ error: "idempotency_key_required" }, 400);
+  const environment = getServerEnvironment();
+  const ip =
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+  const phoneKey = createHmac(
+    "sha256",
+    environment.ORDER_IDEMPOTENCY_SECRET ?? "missing-development-secret",
+  )
+    .update(parsed.data.phone)
+    .digest("hex");
+  const ipLimit = await consumeAbuseLimit({
+    key: `checkout-ip:${ip}`,
+    limit: 30,
+    windowSeconds: 15 * 60,
+  });
+  const phoneLimit = await consumeAbuseLimit({
+    key: `checkout-phone:${phoneKey}`,
+    limit: 10,
+    windowSeconds: 15 * 60,
+  });
+  if (!ipLimit.allowed || !phoneLimit.allowed)
+    return jsonResponse({ error: "rate_limited" }, 429);
   if (!(await verifyCaptcha(parsed.data.captchaToken)))
     return jsonResponse({ error: "captcha_failed" }, 403);
-
-  const environment = getServerEnvironment();
   if (!environment.ORDER_IDEMPOTENCY_SECRET)
     return jsonResponse({ error: "idempotency_secret_missing" }, 500);
   const fingerprintSource = {

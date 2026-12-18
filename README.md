@@ -38,6 +38,8 @@ Phase 6 server-authoritative cart APIs are mounted under `/api/cart`, including 
 
 Phase 7 checkout is available at `POST /api/checkout` with an opaque cart cookie and `Idempotency-Key` header. Checkout validates CAPTCHA before opening a replica-set MongoDB transaction and writes the order, contact, reservation, coupon redemption, idempotency result, and outbox event together. Staff order queues and state transitions are under `/api/admin/orders`. Production configuration requires `ORDER_IDEMPOTENCY_SECRET` and `TURNSTILE_SECRET_KEY`.
 
+Phase 8 provides guest checkout at `/checkout` and individual order tracking at `/tracking`. Tracking exchanges a public reference plus token for a short-lived HttpOnly restricted session; public tracking returns only status, milestones, delivery district/area, and a masked name. Staff possible-contact matching is under `GET /api/admin/orders/search` and requires `order.read`; tracking-token revocation is under `/api/admin/orders/[id]/tracking/revoke`. Configure `NEXT_PUBLIC_TURNSTILE_SITE_KEY` for the browser widget and `TURNSTILE_SECRET_KEY` for server verification.
+
 To run inventory concurrency/rollback integration tests, set `INVENTORY_INTEGRATION_MONGODB_URI` to a disposable replica-set URI; the tests use only the `ecommerce_test` database and clean up records created with unique test IDs.
 
 The storefront uses a per-request nonce-based Content Security Policy. This requires dynamic HTML rendering; public pages should only become cacheable through explicit, reviewed cache policies. Responses are `private, no-store` by default.
