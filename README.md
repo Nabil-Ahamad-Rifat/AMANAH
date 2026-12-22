@@ -17,14 +17,19 @@ Secure modular-monolith e-commerce application for Bangladesh, built with Next.j
    ```
 
 2. Copy `.env.example` to `.env.local`. The example targets a local development database. Use separate Atlas projects and least-privilege application users for development, test, and production. Set `APP_ENVIRONMENT` and its matching `MONGODB_DATABASE` (`ecommerce_development`, `ecommerce_test`, or `ecommerce_production`), and configure each environment's `MONGODB_URI` in its secret store; never share credentials across environments. Remote MongoDB connections must use TLS.
+3. Configure `INITIAL_ADMIN_EMAIL` to the owner's email and provide SMTP settings. Generate a unique `BETTER_AUTH_SECRET` (at least 32 characters) for persistent sessions. The first verified login from that exact email can claim the one-time initial administrator setup. Do not commit any of these values.
 
-3. Start the development server:
+4. Start the development server:
 
    ```powershell
    npm run dev
    ```
 
-4. Open `http://localhost:3000`.
+5. Open `http://localhost:3000`.
+
+Staff and customer sign in at `/auth/sign-in`; every new sign-in requires a short-lived email code. Staff accounts require an invitation or the one-time initial-admin setup, and protected routes check staff permissions on the server. Product management is available at `/dashboard/products`; archiving preserves order history. Customer accounts use `/customer/dashboard`.
+
+Email login and staff invitations require a working SMTP service. Courier operations remain unavailable until a provider is selected and its credentials are configured; never place provider credentials in client-side settings or commit them to source control.
 
 The liveness endpoint is `GET /api/health/live`. The readiness endpoint is `GET /api/health/ready` and requires a reachable MongoDB instance.
 
@@ -45,4 +50,5 @@ npm run build
 ```
 
 Never put production credentials in `.env.example` or commit them to source control. See [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md) for the phased architecture, security, database, and release plan.
+
 # AMANAH
